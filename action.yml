@@ -1,0 +1,70 @@
+name: 'Spidercob OSV CVE Scan'
+description: 'Scan npm, PyPI, Go, Maven, and Cargo dependencies for CVEs using OSV.dev. No account needed.'
+author: 'SpiderCob'
+
+branding:
+  icon: 'alert-triangle'
+  color: 'orange'
+
+inputs:
+  fail-on:
+    description: 'Minimum severity to fail the workflow: CRITICAL | HIGH | MEDIUM | LOW'
+    required: false
+    default: 'HIGH'
+  ecosystem:
+    description: 'Ecosystem to scan: auto | npm | pypi | go | maven | cargo. Auto-detects from lock files.'
+    required: false
+    default: 'auto'
+  lock:
+    description: 'Explicit path to a lock file or manifest (e.g. ./services/api/requirements.txt)'
+    required: false
+    default: ''
+  working-directory:
+    description: 'Working directory to scan (default: repo root)'
+    required: false
+    default: '.'
+
+outputs:
+  vuln-count:
+    description: 'Total number of vulnerabilities found'
+    value: ${{ steps.scan.outputs.vuln_count }}
+  highest-severity:
+    description: 'Highest severity found: CRITICAL | HIGH | MEDIUM | LOW | NONE'
+    value: ${{ steps.scan.outputs.highest_severity }}
+  summary:
+    description: 'Human-readable summary, e.g. "2 CRITICAL, 5 HIGH"'
+    value: ${{ steps.scan.outputs.summary }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run OSV scan
+      id: scan
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        ARGS="--fail-on=${{ inputs.fail-on }}"
+
+        if [ -n "${{ inputs.lock }}" ]; then
+          ARGS="$ARGS --lock=${{ inputs.lock }}"
+        fi
+
+        if [ "${{ inputs.ecosystem }}" != "auto" ]; then
+          ARGS="$ARGS --ecosystem=${{ inputs.ecosystem }}"
+        fi
+
+        OUTPUT=$(npx spidercob-osv $ARGS --json 2>&1)
+        EXIT=$?
+
+        # Also print human-readable output
+        npx spidercob-osv $ARGS 2>&1 || true
+
+        COUNT=$(echo "$OUTPUT" | node -e "try{const r=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));console.log(r.vulnerabilities?.length||0)}catch{console.log(0)}" 2>/dev/null || echo "0")
+        SEVERITY=$(echo "$OUTPUT" | node -e "try{const r=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));const s=['CRITICAL','HIGH','MEDIUM','LOW'];for(const sev of s){if(r.vulnerabilities?.some(v=>v.severity===sev)){console.log(sev);process.exit(0)}}console.log('NONE')}catch{console.log('NONE')}" 2>/dev/null || echo "NONE")
+        SUMMARY=$(echo "$OUTPUT" | node -e "try{const r=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));console.log(r.summary||'No vulnerabilities found')}catch{console.log('unknown')}" 2>/dev/null || echo "unknown")
+
+        echo "vuln_count=$COUNT" >> $GITHUB_OUTPUT
+        echo "highest_severity=$SEVERITY" >> $GITHUB_OUTPUT
+        echo "summary=$SUMMARY" >> $GITHUB_OUTPUT
+
+        exit $EXIT
