@@ -114,13 +114,12 @@ test('hydrates package-specific fixes, falls back when no affected package match
   assert.deepEqual(vulnerabilities[1].fixedVersions, ['4.17.21', '2.0.0']);
 });
 
-test('limits concurrent detail fetches and provides each request a timeout signal', async () => {
+test('limits concurrent detail fetches with an injected fetch implementation', async () => {
   let pending = 0;
   let peak = 0;
   const vulnerabilities = Array.from({ length: 20 }, (_, i) => finding(`GHSA-${i}`));
   const result = await resolveAdvisories({ vulnerabilities }, {
-    async fetchImpl(url, { signal }) {
-      assert.ok(signal instanceof AbortSignal);
+    async fetchImpl(url) {
       peak = Math.max(peak, ++pending);
       await new Promise(setImmediate);
       pending--;

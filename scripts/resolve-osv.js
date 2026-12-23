@@ -1,9 +1,12 @@
 'use strict';
 
 const { appendFile, readFile } = require('node:fs/promises');
+const http = require('node:http');
+const https = require('node:https');
 
 const RANK = { UNKNOWN: 0, LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'];
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const METRICS = {
   AV: { N: 0.85, A: 0.62, L: 0.55, P: 0.20 },
   AC: { L: 0.77, H: 0.44 },
@@ -27,12 +30,12 @@ function cvssV3Score(value) {
   const base = Object.create(null);
   for (const part of parts) {
     const [key, metric, ...extra] = part.split(':');
-    if (!Object.hasOwn(METRICS, key)) continue;
-    if (extra.length || Object.hasOwn(base, key) || !Object.hasOwn(METRICS[key], metric)) return undefined;
+    if (!hasOwn(METRICS, key)) continue;
+    if (extra.length || hasOwn(base, key) || !hasOwn(METRICS[key], metric)) return undefined;
     base[key] = METRICS[key][metric];
     if (key === 'PR') base.privileges = metric;
   }
-  if (!Object.keys(METRICS).every((key) => Object.hasOwn(base, key))) return undefined;
+  if (!Object.keys(METRICS).every((key) => hasOwn(base, key))) return undefined;
 
   const iss = 1 - (1 - base.C) * (1 - base.I) * (1 - base.A);
   const impact = base.S ? 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02) ** 15 : 6.42 * iss;
@@ -46,7 +49,7 @@ function cvssV3Score(value) {
 function extractSeverity(advisory) {
   const label = advisory.database_specific?.severity;
   const normalized = typeof label === 'string' ? label.trim().toUpperCase() : '';
-  let best = normalized === 'MODERATE' ? 'MEDIUM' : Object.hasOwn(RANK, normalized) ? normalized : 'UNKNOWN';
+  let best = normalized === 'MODERATE' ? 'MEDIUM' : hasOwn(RANK, normalized) ? normalized : 'UNKNOWN';
   for (const item of advisory.severity ?? []) {
     if (item.type !== 'CVSS_V3') continue;
     const score = cvssV3Score(item.score);
@@ -70,10 +73,32 @@ function fixedVersions(advisory, packageName) {
   return [...versions];
 }
 
+function requestAdvisory(url) {
+  const endpoint = new URL(url);
+  const client = endpoint.protocol === 'https:' ? https : http;
+  return new Promise((resolve, reject) => {
+    const req = client.get(endpoint, (res) => {
+      res.on('error', reject);
+      const status = res.statusCode;
+      if (status < 200 || status >= 300) {
+        res.destroy();
+        resolve({ ok: false, status });
+        return;
+      }
+      res.setEncoding('utf8');
+      let body = '';
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => resolve({ ok: true, async json() { return JSON.parse(body); } }));
+    });
+    req.on('error', reject);
+    req.setTimeout(15_000, () => req.destroy(new Error('OSV advisory request timed out after 15 seconds')));
+  });
+}
+
 async function fetchAdvisory(id, baseUrl, fetchImpl) {
   try {
     const url = `${baseUrl.replace(/\/+$/, '')}/v1/vulns/${encodeURIComponent(id)}`;
-    const response = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
+    const response = await fetchImpl(url);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const advisory = await response.json();
     if (advisory?.id !== id) throw new Error('invalid advisory response');
@@ -86,7 +111,7 @@ async function fetchAdvisory(id, baseUrl, fetchImpl) {
 
 async function resolveAdvisories(result, {
   baseUrl = 'https://api.osv.dev',
-  fetchImpl = globalThis.fetch,
+  fetchImpl = requestAdvisory,
 } = {}) {
   const ids = [...new Set(result.vulnerabilities.map(({ id }) => id))];
   const advisories = new Map();
@@ -152,7 +177,7 @@ async function main() {
   }
 
   const failOn = process.env.FAIL_ON?.trim().toUpperCase() || 'HIGH';
-  const threshold = Object.hasOwn(RANK, failOn) && failOn !== 'UNKNOWN' ? RANK[failOn] : RANK.HIGH;
+  const threshold = hasOwn(RANK, failOn) && failOn !== 'UNKNOWN' ? RANK[failOn] : RANK.HIGH;
   return failOn !== 'NONE' && vulnerabilities.some(({ severity }) => RANK[severity] >= threshold) ? 1 : 0;
 }
 
