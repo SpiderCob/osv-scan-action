@@ -42,29 +42,64 @@ runs:
       id: scan
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+        LOCK: ${{ inputs.lock }}
+        ECOSYSTEM: ${{ inputs.ecosystem }}
       run: |
-        ARGS="--fail-on=${{ inputs.fail-on }}"
+        SCANNER_DIR=
+        OUT_FILE=
+        cleanup() {
+          if [ -n "$SCANNER_DIR" ]; then
+            rm -rf -- "$SCANNER_DIR"
+          fi
+          if [ -n "$OUT_FILE" ]; then
+            rm -f -- "$OUT_FILE"
+          fi
+        }
+        trap cleanup EXIT
 
-        if [ -n "${{ inputs.lock }}" ]; then
-          ARGS="$ARGS --lock=${{ inputs.lock }}"
+        ARGS=("--fail-on=$FAIL_ON")
+
+        if [ -n "$LOCK" ]; then
+          ARGS+=("--lock=$LOCK")
         fi
 
-        if [ "${{ inputs.ecosystem }}" != "auto" ]; then
-          ARGS="$ARGS --ecosystem=${{ inputs.ecosystem }}"
+        if [ "$ECOSYSTEM" != "auto" ]; then
+          ARGS+=("--ecosystem=$ECOSYSTEM")
         fi
 
-        OUTPUT=$(npx spidercob-osv $ARGS --json 2>&1)
-        EXIT=$?
+        SCANNER_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/spidercob-osv.XXXXXX")
+        (
+          cd -- "$SCANNER_DIR" || exit
+          npm install --prefix "$SCANNER_DIR" --no-save --ignore-scripts "spidercob-osv@1.0.0"
+        )
+        SCANNER_BIN="$SCANNER_DIR/node_modules/.bin/spidercob-osv"
+
+        OUT_FILE=$(mktemp "${RUNNER_TEMP:-/tmp}/spidercob-osv-output.XXXXXX")
+        EXIT=0
+        "$SCANNER_BIN" "${ARGS[@]}" --json > "$OUT_FILE" || EXIT=$?
 
         # Also print human-readable output
-        npx spidercob-osv $ARGS 2>&1 || true
+        "$SCANNER_BIN" "${ARGS[@]}" 2>&1 || true
 
-        COUNT=$(echo "$OUTPUT" | node -e "try{const r=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));console.log(r.vulnerabilities?.length||0)}catch{console.log(0)}" 2>/dev/null || echo "0")
-        SEVERITY=$(echo "$OUTPUT" | node -e "try{const r=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));const s=['CRITICAL','HIGH','MEDIUM','LOW'];for(const sev of s){if(r.vulnerabilities?.some(v=>v.severity===sev)){console.log(sev);process.exit(0)}}console.log('NONE')}catch{console.log('NONE')}" 2>/dev/null || echo "NONE")
-        SUMMARY=$(echo "$OUTPUT" | node -e "try{const r=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));console.log(r.summary||'No vulnerabilities found')}catch{console.log('unknown')}" 2>/dev/null || echo "unknown")
+        node -e '
+          const fs = require("fs");
+          let count = 0;
+          let severity = "NONE";
+          let summary = "unknown";
+          try {
+            const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const vulns = Array.isArray(r.vulnerabilities) ? r.vulnerabilities : [];
+            count = vulns.length;
+            severity = ["CRITICAL", "HIGH", "MEDIUM", "LOW"].find(
+              (sev) => vulns.some((v) => v.severity === sev)
+            ) || "NONE";
+            summary = String(r.summary || "No vulnerabilities found").replace(/[\r\n]+/g, " ");
+          } catch {}
+          console.log("vuln_count=" + count);
+          console.log("highest_severity=" + severity);
+          console.log("summary=" + summary);
+        ' "$OUT_FILE" >> "$GITHUB_OUTPUT"
 
-        echo "vuln_count=$COUNT" >> $GITHUB_OUTPUT
-        echo "highest_severity=$SEVERITY" >> $GITHUB_OUTPUT
-        echo "summary=$SUMMARY" >> $GITHUB_OUTPUT
-
-        exit $EXIT
+        exit "$EXIT"
