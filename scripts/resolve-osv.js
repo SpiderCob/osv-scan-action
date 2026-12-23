@@ -59,11 +59,13 @@ function extractSeverity(advisory) {
   return best;
 }
 
-function fixedVersions(advisory, packageName) {
+function fixedVersions(advisory, packageName, ecosystem) {
   const affected = advisory.affected ?? [];
-  const matches = affected.filter((entry) => entry.package?.name === packageName);
+  const hasEcosystems = affected.some((entry) => entry.package?.ecosystem);
+  const matches = affected.filter(({ package: pkg }) =>
+    pkg?.name === packageName && (!hasEcosystems || pkg.ecosystem?.toLowerCase() === ecosystem));
   const versions = new Set();
-  for (const entry of matches.length ? matches : affected) {
+  for (const entry of hasEcosystems || matches.length ? matches : affected) {
     for (const range of entry.ranges ?? []) {
       for (const event of range.events ?? []) {
         if (typeof event.fixed === 'string') versions.add(event.fixed);
@@ -112,7 +114,10 @@ async function fetchAdvisory(id, baseUrl, fetchImpl) {
 async function resolveAdvisories(result, {
   baseUrl = 'https://api.osv.dev',
   fetchImpl = requestAdvisory,
+  ecosystem = process.env.ECOSYSTEM,
 } = {}) {
+  const normalizedEcosystem = ecosystem?.trim().toLowerCase();
+  const scannedEcosystem = !normalizedEcosystem || normalizedEcosystem === 'auto' ? 'npm' : normalizedEcosystem;
   const ids = [...new Set(result.vulnerabilities.map(({ id }) => id))];
   const advisories = new Map();
   let next = 0;
@@ -134,7 +139,7 @@ async function resolveAdvisories(result, {
       ...finding,
       summary: advisory.summary ?? '',
       aliases: advisory.aliases ?? [],
-      fixedVersions: fixedVersions(advisory, finding.package),
+      fixedVersions: fixedVersions(advisory, finding.package, scannedEcosystem),
       severity: extractSeverity(advisory),
     };
   }).sort((a, b) => RANK[b.severity] - RANK[a.severity]);

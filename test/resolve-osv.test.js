@@ -114,6 +114,26 @@ test('hydrates package-specific fixes, falls back when no affected package match
   assert.deepEqual(vulnerabilities[1].fixedVersions, ['4.17.21', '2.0.0']);
 });
 
+test('only lists fixes for the scanned package and ecosystem', async (t) => {
+  const affected = [
+    ['pubnub', 'npm', '9.11.0'],
+    ['pubnub', 'PyPI', '10.0.0'],
+    ['pubnub', undefined, '11.0.0'],
+    ['other', 'npm', '12.0.0'],
+  ].map(([name, ecosystem, fixed]) => ({
+    package: { name, ecosystem },
+    ranges: [{ events: [{ fixed }] }],
+  }));
+  const { baseUrl } = await mockOSV(t, [{ ...high, affected }]);
+  const scan = { vulnerabilities: [finding(high.id, 'pubnub')] };
+  for (const [ecosystem, expected] of [
+    ['', ['9.11.0']], ['auto', ['9.11.0']], ['NPM', ['9.11.0']], ['pypi', ['10.0.0']], ['cargo', []],
+  ]) {
+    const [vulnerability] = await resolveAdvisories(scan, { baseUrl, ecosystem });
+    assert.deepEqual(vulnerability.fixedVersions, expected, `ecosystem: ${ecosystem}`);
+  }
+});
+
 test('limits concurrent detail fetches with an injected fetch implementation', async () => {
   let pending = 0;
   let peak = 0;
