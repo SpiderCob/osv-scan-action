@@ -127,11 +127,15 @@ test('only lists fixes for the scanned package and ecosystem', async (t) => {
   const { baseUrl } = await mockOSV(t, [{ ...high, affected }]);
   const scan = { vulnerabilities: [finding(high.id, 'pubnub')] };
   for (const [ecosystem, expected] of [
-    ['', ['9.11.0']], ['auto', ['9.11.0']], ['NPM', ['9.11.0']], ['pypi', ['10.0.0']], ['cargo', []],
+    [undefined, ['9.11.0']], ['', ['9.11.0']], ['auto', ['9.11.0']], ['NPM', ['9.11.0']], ['pypi', ['10.0.0']], ['cargo', []],
   ]) {
     const [vulnerability] = await resolveAdvisories(scan, { baseUrl, ecosystem });
     assert.deepEqual(vulnerability.fixedVersions, expected, `ecosystem: ${ecosystem}`);
   }
+
+  const result = await runResolver(t, scan, { ECOSYSTEM: 'pypi', OSV_BASE_URL: baseUrl });
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /fixed in 9\.11\.0\)/);
 });
 
 test('limits concurrent detail fetches with an injected fetch implementation', async () => {

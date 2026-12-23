@@ -124,7 +124,7 @@ async function fetchAdvisory(id, baseUrl, fetchImpl) {
 async function resolveAdvisories(result, {
   baseUrl = 'https://api.osv.dev',
   fetchImpl = requestAdvisory,
-  ecosystem = process.env.ECOSYSTEM,
+  ecosystem = 'npm',
 } = {}) {
   const normalizedEcosystem = ecosystem?.trim().toLowerCase();
   const scannedEcosystem = !normalizedEcosystem || normalizedEcosystem === 'auto' ? 'npm' : normalizedEcosystem;
@@ -179,7 +179,7 @@ async function main() {
     return process.env.SCAN_EXIT === '1' ? 1 : 2;
   }
 
-  const vulnerabilities = await resolveAdvisories(result, { baseUrl: process.env.OSV_BASE_URL });
+  const vulnerabilities = await resolveAdvisories(result, { baseUrl: process.env.OSV_BASE_URL, ecosystem: 'npm' });
   const outputs = summarize(vulnerabilities);
   console.log(`OSV scan: ${outputs.summary}`);
   for (const finding of vulnerabilities) {
