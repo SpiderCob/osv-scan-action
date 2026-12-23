@@ -29,7 +29,7 @@ outputs:
     description: 'Total number of vulnerabilities found'
     value: ${{ steps.scan.outputs.vuln_count }}
   highest-severity:
-    description: 'Highest severity found: CRITICAL | HIGH | MEDIUM | LOW | NONE'
+    description: 'Highest severity found: CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | NONE'
     value: ${{ steps.scan.outputs.highest_severity }}
   summary:
     description: 'Human-readable summary, e.g. "2 CRITICAL, 5 HIGH"'
@@ -43,6 +43,7 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        ACTION_PATH: ${{ github.action_path }}
         FAIL_ON: ${{ inputs.fail-on }}
         LOCK: ${{ inputs.lock }}
         ECOSYSTEM: ${{ inputs.ecosystem }}
@@ -80,26 +81,9 @@ runs:
         EXIT=0
         "$SCANNER_BIN" "${ARGS[@]}" --json > "$OUT_FILE" || EXIT=$?
 
-        # Also print human-readable output
-        "$SCANNER_BIN" "${ARGS[@]}" 2>&1 || true
+        if [ "$EXIT" -ne 0 ] && [ "$EXIT" -ne 1 ]; then
+          printf 'spidercob-osv scan failed (exit %s).\n' "$EXIT" >&2
+          exit "$EXIT"
+        fi
 
-        node -e '
-          const fs = require("fs");
-          let count = 0;
-          let severity = "NONE";
-          let summary = "unknown";
-          try {
-            const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            const vulns = Array.isArray(r.vulnerabilities) ? r.vulnerabilities : [];
-            count = vulns.length;
-            severity = ["CRITICAL", "HIGH", "MEDIUM", "LOW"].find(
-              (sev) => vulns.some((v) => v.severity === sev)
-            ) || "NONE";
-            summary = String(r.summary || "No vulnerabilities found").replace(/[\r\n]+/g, " ");
-          } catch {}
-          console.log("vuln_count=" + count);
-          console.log("highest_severity=" + severity);
-          console.log("summary=" + summary);
-        ' "$OUT_FILE" >> "$GITHUB_OUTPUT"
-
-        exit "$EXIT"
+        SCAN_EXIT="$EXIT" node "$ACTION_PATH/scripts/resolve-osv.js" "$OUT_FILE"

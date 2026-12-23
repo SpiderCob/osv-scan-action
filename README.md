@@ -25,7 +25,7 @@ GitHub Action that scans dependencies for CVEs using [OSV.dev](https://osv.dev).
 | Output | Description |
 |---|---|
 | `vuln-count` | Total CVEs found |
-| `highest-severity` | `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, or `NONE` |
+| `highest-severity` | `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `UNKNOWN` (findings without a known severity), or `NONE` (no findings) |
 | `summary` | Human-readable summary, e.g. `"2 CRITICAL, 5 HIGH"` |
 
 ## Examples
