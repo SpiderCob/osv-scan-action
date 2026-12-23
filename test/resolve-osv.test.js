@@ -150,6 +150,32 @@ test('limits concurrent detail fetches with an injected fetch implementation', a
   assert.equal(result.length, vulnerabilities.length);
 });
 
+test('enforces a 15 second deadline even while receiving the advisory body', async (t) => {
+  let expire;
+  const setRealTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
+    if (delay === 15_000) expire = callback;
+    return setRealTimeout(callback, delay, ...args);
+  });
+
+  let respond;
+  const started = new Promise((resolve) => { respond = resolve; });
+  const server = createServer((req, res) => {
+    res.write('{"id":');
+    respond(res);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const result = resolveAdvisories({ vulnerabilities: [finding(high.id)] }, {
+    baseUrl: `http://127.0.0.1:${server.address().port}`,
+  });
+  const response = await started;
+  expire?.();
+  response.end(`"${high.id}"}`);
+  await assert.rejects(result, /OSV advisory request timed out after 15 seconds/);
+});
+
 test('scanner JSON from a vulnerable lodash lockfile fails only at or below highest resolved severity', async (t) => {
   const { baseUrl, requests } = await mockOSV(t, [high, medium]);
   const scan = { scannedFile: 'package-lock.json', packagesScanned: 1, vulnerabilities: [finding(medium.id), finding(high.id)] };

@@ -79,7 +79,10 @@ function requestAdvisory(url) {
   const endpoint = new URL(url);
   const client = endpoint.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
+    const timeoutMs = 15_000;
     const req = client.get(endpoint, (res) => {
+      res.once('end', clearDeadline);
+      res.once('close', clearDeadline);
       res.on('error', reject);
       const status = res.statusCode;
       if (status < 200 || status >= 300) {
@@ -92,8 +95,15 @@ function requestAdvisory(url) {
       res.on('data', (chunk) => { body += chunk; });
       res.on('end', () => resolve({ ok: true, async json() { return JSON.parse(body); } }));
     });
-    req.on('error', reject);
-    req.setTimeout(15_000, () => req.destroy(new Error('OSV advisory request timed out after 15 seconds')));
+    const onTimeout = () => req.destroy(new Error('OSV advisory request timed out after 15 seconds'));
+    const deadline = setTimeout(onTimeout, timeoutMs).unref();
+    const clearDeadline = () => clearTimeout(deadline);
+    req.once('error', (error) => {
+      clearDeadline();
+      reject(error);
+    });
+    req.once('close', clearDeadline);
+    req.setTimeout(timeoutMs, onTimeout);
   });
 }
 
