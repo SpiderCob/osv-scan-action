@@ -11,6 +11,8 @@ GitHub Action that scans dependencies for CVEs using [OSV.dev](https://osv.dev).
     fail-on: 'HIGH'
 ```
 
+The step fails if the OSV.dev API returns a non-2xx status, malformed or missing results, or a result count that differs from the query count, so an incomplete scan is never reported as clean.
+
 ## Inputs
 
 | Input | Description | Default |
