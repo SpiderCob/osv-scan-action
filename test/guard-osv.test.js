@@ -43,7 +43,7 @@ require('node:https').request = (options, callback) => {
 };
 `;
 
-async function runAction(t, status, body) {
+async function runAction(t, status, body, { lock = '', files = {} } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'guard osv test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const action = await readFile(path.join(root, 'action.yml'), 'utf8');
@@ -57,6 +57,10 @@ cp "$FAKE_SCANNER" "$3/node_modules/spidercob-osv/bin/cli.js"
 `);
   await chmod(path.join(dir, 'bin', 'npm'), 0o755);
   await writeFile(path.join(dir, 'output'), '');
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await writeFile(path.join(dir, name), content);
+  }
   const { code = 0, stdout, stderr } = await run('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
     cwd: dir,
     env: {
@@ -67,7 +71,7 @@ cp "$FAKE_SCANNER" "$3/node_modules/spidercob-osv/bin/cli.js"
       GITHUB_OUTPUT: path.join(dir, 'output'),
       ACTION_PATH: root,
       FAIL_ON: 'HIGH',
-      LOCK: '',
+      LOCK: lock,
       ECOSYSTEM: 'auto',
       FAKE_SCANNER: path.join(dir, 'scanner.js'),
       FAKE_STATUS: String(status),
@@ -112,4 +116,29 @@ test('unusable querybatch responses fail without reporting a clean scan', async 
       assert.equal(result.output, '');
     });
   }
+});
+
+test('a missing or unusable lock input fails without scanning the fallback manifest', async (t) => {
+  const clean = JSON.stringify({ results: [{}, {}] });
+  const files = { 'package.json': '{}', 'sub/keep': '', 'a=b.json': '{}' };
+  for (const [name, lock, reason] of [
+    ['missing file', './absent-lock.json', /Lockfile not found: "\.\/absent-lock\.json"/],
+    ['directory', 'sub', /Lockfile not found: "sub"/],
+    ['path containing "="', 'a=b.json', /Unsupported lockfile path "a=b\.json"/],
+  ]) {
+    await t.test(name, async (t) => {
+      const result = await runAction(t, 200, clean, { lock, files });
+      assert.equal(result.code, 2, result.stderr);
+      assert.match(result.stderr, reason);
+      assert.doesNotMatch(result.stdout, /No vulnerabilities found/);
+      assert.equal(result.output, '');
+    });
+  }
+});
+
+test('an existing lock input with spaces in its path is scanned', async (t) => {
+  const lock = 'my app/package-lock.json';
+  const result = await runAction(t, 200, JSON.stringify({ results: [{}, {}] }), { lock, files: { [lock]: '{}' } });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.output, /^vuln_count=0\n/);
 });
