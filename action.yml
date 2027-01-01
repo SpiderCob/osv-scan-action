@@ -75,11 +75,11 @@ runs:
           cd -- "$SCANNER_DIR" || exit
           npm install --prefix "$SCANNER_DIR" --no-save --ignore-scripts "spidercob-osv@1.0.0"
         )
-        SCANNER_BIN="$SCANNER_DIR/node_modules/.bin/spidercob-osv"
+        SCANNER_BIN="$SCANNER_DIR/node_modules/spidercob-osv/bin/cli.js"
 
         OUT_FILE=$(mktemp "${RUNNER_TEMP:-/tmp}/spidercob-osv-output.XXXXXX")
         EXIT=0
-        "$SCANNER_BIN" "${ARGS[@]}" --json > "$OUT_FILE" || EXIT=$?
+        node --require "$ACTION_PATH/scripts/guard-osv.js" "$SCANNER_BIN" "${ARGS[@]}" --json > "$OUT_FILE" || EXIT=$?
 
         if [ "$EXIT" -ne 0 ] && [ "$EXIT" -ne 1 ]; then
           printf 'spidercob-osv scan failed (exit %s).\n' "$EXIT" >&2
